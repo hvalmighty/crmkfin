@@ -414,3 +414,26 @@ table.tgt td, table.tgt th { padding: 10px 12px; }
 .kpi .n { font-size: 17px; margin-top: 1px; letter-spacing: -.01em; }
 .kpi .s { font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kpi.hero { box-shadow: 0 3px 10px rgba(208,32,47,.2); } .kpi.hero::after { display: none; }
+
+/* ---- one uniform type scale (px): 11.5 small/captions/table heads · 13 body, tables, forms, buttons · 15 section titles · 20 page titles ---- */
+body { font-size: 13px; line-height: 1.5; }
+h1 { font-size: 20px; } h2 { font-size: 15px; }
+.sub, .muted, .hint, small { font-size: 12px; }
+th { font-size: 11.5px; }
+td, th, li, p, label, a, span, input, select, textarea, button, .btn { font-size: inherit; }
+td { font-size: 13px; }
+input[type=text], input[type=email], input[type=password], input[type=date], input[type=number], input[type=search], select, textarea { font-size: 13px; }
+.btn, button { font-size: 13px; } .btn.sm, button.sm { font-size: 12px; }
+label { font-size: 12px; }
+.side a, .nav a, .side .lbl { font-size: 13px; }
+.pill, .qtag, .badge, .chip { font-size: 11.5px; }
+.kpi .l, .kpi .s { font-size: 11.5px; } .kpi .n { font-size: 16px; }
+.gs-t, .bell-t { font-size: 13px; } .gs-s, .bell-s, .bell-w { font-size: 11.5px; }
+.gsearch input { font-size: 13px; }
+/* strays pulled onto the same scale */
+.nav-h, .bell-h, th, table th { font-size: 11.5px !important; }
+label { font-size: 12px !important; }
+.bell-more, .who span, .side .who span { font-size: 12px !important; }
+.muted, .col-hint, .sub { font-size: 12px !important; }
+.card strong, .card p, .card a:not(.btn), .chat-box p, .chat-box strong, #chat p, #chat strong { font-size: 13px; }
+.kpi strong, .kpi .n { font-size: 16px !important; }
