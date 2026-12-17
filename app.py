@@ -1565,7 +1565,7 @@ def csrf_token():
     return session["_csrf"]
 
 
-app.jinja_env.globals.update(csrf_token=csrf_token, STAGES=STAGES, OPEN_STAGES=OPEN_STAGES,
+app.jinja_env.globals.update(zip=zip, csrf_token=csrf_token, STAGES=STAGES, OPEN_STAGES=OPEN_STAGES,
                              DAYS=DAYS, DEFAULT_PROB=DEFAULT_PROB, ON_VERCEL=ON_VERCEL,
                              ASSET_V=(os.environ.get("VERCEL_GIT_COMMIT_SHA") or "3")[:8],
                              distinct=lambda f: distinct_values(f),
@@ -2960,6 +2960,308 @@ def billing_import():
         audit(g.db, g.user["username"], "billing_import", f"{f.filename[:60]}: {res['created']} added, {res['updated']} updated, {len(res['errors'])} problem(s)")
         g.db.commit()
     return render_template("commission_import.html", r=res)
+
+
+# ---- query builder (simple in-app BI over prospects and clients)
+Q_FIELDS = [
+    ("type", "Type", "choice"), ("company", "Company", "text"), ("contact_name", "Contact", "text"), ("email", "E-mail", "text"),
+    ("phone", "Phone", "text"), ("owner", "Sales owner", "choice"), ("presales_lead", "Presales lead", "choice"),
+    ("region", "Region / Country", "choice"), ("product", "Product", "choice"), ("offering_type", "Product / Service", "choice"),
+    ("source", "Lead source", "choice"), ("stage", "Stage", "choice"), ("probability", "Probability %", "num"),
+    ("expected_close", "Expected close", "date"), ("value", "Value (INR)", "num"), ("value_usd", "Value (USD)", "num"),
+    ("closed_date", "Closed date", "date"), ("closed_quarter", "Closed quarter", "text"), ("notes", "Notes", "text"),
+    ("created_at", "Created on", "date"), ("updated_at", "Last updated", "date")]
+Q_KIND = {k: kind for k, _, kind in Q_FIELDS}
+Q_LABEL = {k: label for k, label, _ in Q_FIELDS}
+Q_OPS = {
+    "text": [("contains", "contains"), ("not_contains", "does not contain"), ("eq", "is"), ("neq", "is not"), ("starts", "starts with"),
+             ("empty", "is empty"), ("notempty", "is not empty")],
+    "choice": [("eq", "is"), ("neq", "is not"), ("contains", "contains"), ("empty", "is empty"), ("notempty", "is not empty")],
+    "num": [("eq", "="), ("neq", "\u2260"), ("gt", ">"), ("gte", "\u2265"), ("lt", "<"), ("lte", "\u2264"), ("between", "between"),
+            ("empty", "is empty"), ("notempty", "is not empty")],
+    "date": [("eq", "on"), ("before", "before"), ("after", "after"), ("lte", "on or before"), ("gte", "on or after"), ("between", "between"),
+             ("next_days", "in the next N days"), ("last_days", "in the last N days"), ("empty", "is empty"), ("notempty", "is not empty")]}
+Q_OP_LABEL = {k: dict(v) for k, v in Q_OPS.items()}
+Q_GROUPS = [("type", "Type"), ("owner", "Sales owner"), ("presales_lead", "Presales lead"), ("region", "Region / Country"), ("product", "Product"),
+            ("offering_type", "Product / Service"), ("source", "Lead source"), ("stage", "Stage"),
+            ("closed_fq", "Closed quarter (FY)"), ("expected_fq", "Expected close quarter (FY)"),
+            ("closed_month", "Closed month"), ("expected_month", "Expected close month")]
+Q_GROUP_LABEL = dict(Q_GROUPS)
+Q_DEFAULT_COLS = ["company", "type", "stage", "owner", "presales_lead", "region", "product", "probability", "expected_close", "value", "value_usd", "closed_date"]
+Q_MAX_ROWS = 50000
+Q_SHOW_ROWS = 500
+
+
+def query_parse(args):
+    """Request args -> a validated query state. Nothing from the request ever reaches SQL except whitelisted column names."""
+    st = {"type": args.get("type") if args.get("type") in ("prospect", "client") else "", "mode": "any" if args.get("mode") == "any" else "all",
+          "filters": [], "errors": [], "group1": "", "group2": "", "gsort": args.get("gsort") if args.get("gsort") in ("records", "value") else "label",
+          "sort": args.get("sort") if args.get("sort") in Q_LABEL else "company", "dir": "desc" if args.get("dir") == "desc" else "asc"}
+    for k in ("group1", "group2"):
+        if args.get(k) in Q_GROUP_LABEL:
+            st[k] = args.get(k)
+    if st["group2"] == st["group1"]:
+        st["group2"] = ""
+    if st["group2"] and not st["group1"]:
+        st["group1"], st["group2"] = st["group2"], ""
+    st["cols"] = [c for c in args.getlist("c") if c in Q_LABEL] or list(Q_DEFAULT_COLS)
+    fs, os_, as_, bs = args.getlist("f"), args.getlist("o"), args.getlist("a"), args.getlist("b")
+    for i, f in enumerate(fs):
+        if not f:
+            continue
+        if f not in Q_KIND:
+            st["errors"].append(f"Unknown field '{f}'."); continue
+        kind, op = Q_KIND[f], (os_[i] if i < len(os_) else "")
+        if op not in Q_OP_LABEL[kind]:
+            st["errors"].append(f"{Q_LABEL[f]}: choose a condition."); continue
+        a = (as_[i] if i < len(as_) else "").strip()
+        b = (bs[i] if i < len(bs) else "").strip()
+        flt = {"f": f, "o": op, "a": a, "b": b, "v1": None, "v2": None}
+        if op not in ("empty", "notempty"):
+            try:
+                if op in ("next_days", "last_days"):
+                    flt["v1"] = int(a); assert 0 <= flt["v1"] <= 36500
+                elif kind == "date":
+                    d1 = parse_date(a)
+                    if not d1: raise ValueError
+                    flt["v1"] = d1.isoformat()
+                    if op == "between":
+                        d2 = parse_date(b)
+                        if not d2: raise ValueError
+                        flt["v2"] = d2.isoformat()
+                elif kind == "num":
+                    flt["v1"] = parse_money(a)
+                    if flt["v1"] is None: raise ValueError
+                    if op == "between":
+                        flt["v2"] = parse_money(b)
+                        if flt["v2"] is None: raise ValueError
+                else:
+                    if not a: raise ValueError
+                    flt["v1"] = a[:100]
+            except (ValueError, AssertionError, TypeError):
+                st["errors"].append(f"{Q_LABEL[f]}: enter a valid value for '{Q_OP_LABEL[kind][op]}'."); continue
+        st["filters"].append(flt)
+    return st
+
+
+def query_where(st):
+    parts, args = [], []
+    today = datetime.now(TZ).date()
+    for fl in st["filters"]:
+        f, op, kind = fl["f"], fl["o"], Q_KIND[fl["f"]]
+        col = f"substr({f},1,10)" if f in ("created_at", "updated_at") else f
+        v1, v2 = fl["v1"], fl["v2"]
+        if op == "empty":
+            parts.append(f"{col} IS NULL" if kind == "num" else f"({col} IS NULL OR TRIM({col})='')")
+        elif op == "notempty":
+            parts.append(f"{col} IS NOT NULL" if kind == "num" else f"({col} IS NOT NULL AND TRIM({col})<>'')")
+        elif kind in ("text", "choice"):
+            if op == "eq":
+                parts.append(f"lower({col})=lower(?)"); args.append(v1)
+            elif op == "neq":
+                parts.append(f"({col} IS NULL OR lower({col})<>lower(?))"); args.append(v1)
+            elif op == "contains":
+                parts.append(f"{col} {LIKE_OP} ? ESCAPE '\\'"); args.append(f"%{like_escape(v1)}%")
+            elif op == "not_contains":
+                parts.append(f"({col} IS NULL OR NOT ({col} {LIKE_OP} ? ESCAPE '\\'))"); args.append(f"%{like_escape(v1)}%")
+            elif op == "starts":
+                parts.append(f"{col} {LIKE_OP} ? ESCAPE '\\'"); args.append(f"{like_escape(v1)}%")
+        elif kind == "num":
+            sym = {"eq": "=", "neq": "<>", "gt": ">", "gte": ">=", "lt": "<", "lte": "<="}.get(op)
+            if sym:
+                parts.append(f"{col} {sym} ?"); args.append(v1)
+            else:
+                lo, hi = sorted((v1, v2)); parts.append(f"({col} >= ? AND {col} <= ?)"); args += [lo, hi]
+        else:   # date
+            if op == "next_days":
+                parts.append(f"({col} >= ? AND {col} <= ?)"); args += [today.isoformat(), (today + timedelta(days=v1)).isoformat()]
+            elif op == "last_days":
+                parts.append(f"({col} >= ? AND {col} <= ?)"); args += [(today - timedelta(days=v1)).isoformat(), today.isoformat()]
+            elif op == "between":
+                lo, hi = sorted((v1, v2)); parts.append(f"({col} >= ? AND {col} <= ?)"); args += [lo, hi]
+            else:
+                sym = {"eq": "=", "before": "<", "after": ">", "lte": "<=", "gte": ">="}[op]
+                parts.append(f"{col} {sym} ?"); args.append(v1)
+    where = []
+    if st["type"]:
+        where.append("type=?"); args.insert(0, st["type"])
+    if parts:
+        where.append("(" + (" OR " if st["mode"] == "any" else " AND ").join(parts) + ")")
+    return (" WHERE " + " AND ".join(where)) if where else "", args
+
+
+def query_describe(st):
+    out = []
+    for fl in st["filters"]:
+        kind = Q_KIND[fl["f"]]; lab = Q_OP_LABEL[kind][fl["o"]]
+        v = "" if fl["o"] in ("empty", "notempty") else (f" {fl['a']} and {fl['b']}" if fl["o"] == "between" else f" {fl['a']}")
+        out.append(f"{Q_LABEL[fl['f']]} {lab}{v}".strip())
+    head = {"prospect": "Prospects", "client": "Clients", "": "Prospects and clients"}[st["type"]]
+    return head + (f", where {'any' if st['mode'] == 'any' else 'all'} of: " + "; ".join(out) if out else "")
+
+
+def _qgroup_value(r, key, fs):
+    if key == "closed_fq":
+        return fq_label(r["closed_date"], fs) if r["closed_date"] else ""
+    if key == "expected_fq":
+        return fq_label(r["expected_close"], fs) if r["expected_close"] else ""
+    if key == "closed_month":
+        return (r["closed_date"] or "")[:7]
+    if key == "expected_month":
+        return (r["expected_close"] or "")[:7]
+    return (r[key] or "").strip()
+
+
+
+def query_run(conn, cfg, st):
+    """-> dict(headers, kinds, rows, total, shown, grouped). Row values are raw; kinds tell how to display / export each column."""
+    fs = int(cfg["fy_start_month"])
+    where, args = query_where(st)
+    n = conn.execute("SELECT COUNT(*) FROM records" + where, args).fetchone()[0]
+    res = {"matched": n, "grouped": bool(st["group1"]), "truncated": False, "totals": None}
+    if n > Q_MAX_ROWS:
+        st["errors"].append(f"{n:,} records match - narrow the filter below {Q_MAX_ROWS:,}.")
+        res.update(headers=[], kinds=[], rows=[]); return res
+    if st["group1"]:
+        keys = [k for k in (st["group1"], st["group2"]) if k]
+        groups = {}
+        for r in conn.execute("SELECT * FROM records" + where, args).fetchall():
+            gk = tuple(_qgroup_value(r, k, fs) for k in keys)
+            gl = tuple(x.lower() for x in gk)
+            g_ = groups.setdefault(gl, {"label": gk, "n": 0, "inr": 0.0, "usd": 0.0, "winr": 0.0, "wusd": 0.0, "psum": 0, "pn": 0})
+            g_["n"] += 1
+            vi, vu = r["value"] or 0, r["value_usd"] or 0
+            pr = (r["probability"] or 0) if r["type"] == "prospect" and r["stage"] != "Lost" else None
+            w = (pr / 100.0) if pr is not None else (1.0 if r["type"] == "client" else 0.0)
+            g_["inr"] += vi; g_["usd"] += vu; g_["winr"] += vi * w; g_["wusd"] += vu * w
+            if pr is not None:
+                g_["psum"] += pr; g_["pn"] += 1
+        rows = list(groups.values())
+        if st["gsort"] == "records":
+            rows.sort(key=lambda g_: (-g_["n"], g_["label"]))
+        elif st["gsort"] == "value":
+            rows.sort(key=lambda g_: (-g_["inr"], -g_["usd"], g_["label"]))
+        else:
+            rows.sort(key=lambda g_: tuple((x == "", x.lower()) for x in g_["label"]))
+        res["headers"] = [Q_GROUP_LABEL[k] for k in keys] + ["Records", "Value (INR)", "Value (USD)", "Weighted (INR)", "Weighted (USD)", "Avg probability %"]
+        res["kinds"] = ["text"] * len(keys) + ["int", "inr", "usd", "inr", "usd", "num1"]
+        res["rows"] = [[x or "(blank)" for x in g_["label"]] + [g_["n"], g_["inr"], g_["usd"], g_["winr"], g_["wusd"],
+                                                              (g_["psum"] / g_["pn"]) if g_["pn"] else None] for g_ in rows]
+        tp = sum(g_["psum"] for g_ in rows); tn = sum(g_["pn"] for g_ in rows)
+        res["totals"] = ["Total"] + [""] * (len(keys) - 1) + [sum(g_["n"] for g_ in rows), sum(g_["inr"] for g_ in rows), sum(g_["usd"] for g_ in rows),
+                                                             sum(g_["winr"] for g_ in rows), sum(g_["wusd"] for g_ in rows), (tp / tn) if tn else None]
+        return res
+    cols = st["cols"]
+    sc = st["sort"]
+    expr = f"lower({sc})" if Q_KIND[sc] in ("text", "choice") else sc
+    order = f"CASE WHEN {sc} IS NULL THEN 1 ELSE 0 END, {expr} {'DESC' if st['dir'] == 'desc' else 'ASC'}, id"
+    rows = conn.execute("SELECT " + ",".join(cols) + " FROM records" + where + " ORDER BY " + order, args).fetchall()
+    kmap = {"probability": "pct", "value": "inr", "value_usd": "usd", "expected_close": "date", "closed_date": "date", "created_at": "date", "updated_at": "date"}
+    res["headers"] = [Q_LABEL[c] for c in cols]
+    res["kinds"] = [kmap.get(c, "text") for c in cols]
+    res["rows"] = [[(r[c][:10] if c in ("created_at", "updated_at") and r[c] else r[c]) for c in cols] for r in rows]
+    return res
+
+
+def qfmt(v, kind):
+    if v is None or v == "":
+        return ""
+    if kind == "date":
+        return fmt_date(v)
+    if kind == "inr":
+        return fmt_money(v, "\u20b9")
+    if kind == "usd":
+        return fmt_money(v, "$")
+    if kind == "pct":
+        return f"{v}%"
+    if kind == "num1":
+        return f"{v:.1f}"
+    if kind == "int":
+        return f"{int(v):,}"
+    return str(v)
+
+
+def query_choices():
+    ch = {"type": ["prospect", "client"], "stage": list(STAGES)}
+    for f in ("owner", "presales_lead", "region", "product", "offering_type", "source"):
+        ch[f] = [r[0] for r in g.db.execute(f"SELECT DISTINCT {f} FROM records WHERE {f} IS NOT NULL AND {f}<>'' ORDER BY 1").fetchall()]
+    return ch
+
+
+def query_presets():
+    today = datetime.now(TZ).date()
+    fy = current_fy(g.cfg); lo, _ = period_range(g.cfg, fy, 0)
+    def link(**kw):
+        return url_for("query_page", run=1, **kw)
+    return [
+        ("Open prospects by sales owner", link(type="prospect", f=["stage"], o=["neq"], a=["Lost"], group1="owner", gsort="value")),
+        ("Pipeline by region and product", link(type="prospect", f=["stage"], o=["neq"], a=["Lost"], group1="region", group2="product")),
+        ("Overdue prospects", link(type="prospect", f=["stage", "expected_close"], o=["neq", "before"], a=["Lost", today.isoformat()], sort="expected_close")),
+        ("Closing in next 30 days", link(type="prospect", f=["stage", "expected_close"], o=["neq", "next_days"], a=["Lost", "30"], sort="expected_close")),
+        ("Clients won this financial year, by product", link(type="client", f=["closed_date"], o=["gte"], a=[lo], group1="product", gsort="value")),
+        ("Prospects missing an owner", link(type="prospect", f=["owner"], o=["empty"], a=[""]))]
+
+
+@app.route("/query")
+@login_required
+def query_page():
+    st = query_parse(request.args)
+    res = None
+    if request.args.get("run"):
+        if not st["errors"]:
+            res = query_run(g.db, g.cfg, st)
+        if res is not None:
+            res["shown"] = res["rows"][:Q_SHOW_ROWS]
+            res["more"] = max(len(res["rows"]) - Q_SHOW_ROWS, 0)
+    meta = {"fields": [{"k": k, "l": l, "t": t} for k, l, t in Q_FIELDS], "ops": Q_OPS}
+    return render_template("query.html", st=st, res=res, qfmt=qfmt, meta=meta, choices=query_choices(), presets=query_presets(),
+                           fields=Q_FIELDS, groups=Q_GROUPS, kinds=Q_KIND, desc=query_describe(st))
+
+
+@app.route("/query/export.xlsx")
+@login_required
+def query_export():
+    st = query_parse(request.args)
+    if st["errors"]:
+        flash(" ".join(st["errors"]), "error")
+        return redirect(url_for("query_page", **request.args))
+    res = query_run(g.db, g.cfg, st)
+    if st["errors"]:
+        flash(" ".join(st["errors"]), "error")
+        return redirect(url_for("query_page", **request.args))
+    wb = Workbook(); ws = wb.active; ws.title = "Query"
+    ws.append(res["headers"])
+    for row in res["rows"]:
+        out = []
+        for v, k in zip(row, res["kinds"]):
+            if k == "date" and v:
+                d = parse_date(v); out.append(d if d else v)
+            else:
+                out.append(v)
+        ws.append(out)
+    if res["totals"]:
+        ws.append(res["totals"])
+        for c in ws[ws.max_row]:
+            c.font = Font(bold=True)
+    for ci, k in enumerate(res["kinds"], start=1):
+        for r in range(2, ws.max_row + 1):
+            c = ws.cell(row=r, column=ci)
+            if k == "date":
+                c.number_format = "DD-MMM-YYYY"
+            elif k in ("inr", "usd"):
+                c.number_format = "#,##0.00"
+    style_header(ws, [26] * len(res["headers"]))
+    w2 = wb.create_sheet("Criteria")
+    w2.append(["Query"]); w2.append([query_describe(st)])
+    if st["group1"]:
+        w2.append(["Grouped by: " + ", ".join(Q_GROUP_LABEL[k] for k in (st["group1"], st["group2"]) if k)])
+    w2.append([f"{len(res['rows'])} row(s) · run by {g.user['username']} on {datetime.now(TZ).strftime('%d-%b-%Y %H:%M')}"])
+    w2.column_dimensions["A"].width = 120
+    audit(g.db, g.user["username"], "query_export", f"{len(res['rows'])} row(s): {query_describe(st)[:200]}")
+    g.db.commit()
+    bio = io.BytesIO(); wb.save(bio); bio.seek(0)
+    return send_file(bio, as_attachment=True, download_name="query_result.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 # ---- global search
 SEARCH_COLS = ("company", "contact_name", "email", "owner", "presales_lead", "region", "product", "phone")

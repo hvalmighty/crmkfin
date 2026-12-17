@@ -98,6 +98,9 @@ TEST_DATABASE_URL=postgresql://user@host/emptydb python tests/smoke_test.py   # 
 - In an Excel import, a product that is not in the master yet is added to it automatically (spelling is matched case-insensitively to the master). Columns: `Product`, `Product / Service` (placed after Region / Country in the template).
 - Analytics: pipeline by product, product vs service, closed-won by product, win rate by product, and a product scorecard; Reports has the same by product / product vs service.
 
+## Query (simple in-app BI)
+**Query** in the sidebar (everyone). Pick *Prospects / Clients / both*, add conditions (field + condition + value; text, number and date aware: contains, is, is not, starts with, is empty, > < between, on/before/after, *in the next/last N days*), match *all* or *any*, optionally **group by** one or two fields (owner, presales lead, region, product, product/service, source, stage, closed or expected quarter such as `Q2-FY27`, or month) to get counts, INR/USD value, probability-weighted value and average probability with totals - or list the records with the columns and sort order you choose. **Export to Excel** downloads every matching row (up to 50,000) with real numbers and dates, plus a *Criteria* sheet describing the query. Ready-made starting points (open pipeline by owner, overdue prospects, ...) sit above the form; the page URL is the query, so it can be bookmarked or shared. Queries are read-only; values never reach SQL except as parameters, and exports are audit-logged.
+
 ## Commission
 Admin → **Commission**. For each won deal (client) add one or more **billing lines**: invoice reference, currency, billed amount + date, collected amount + date and the commission %.
 - **Commission due = collected amount × commission %.** What is still outstanding shows as *commission pending* (outstanding × %).

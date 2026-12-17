@@ -269,3 +269,45 @@ document.addEventListener("submit", function (e) {
     if (lead && empty) { var i = rows[0].querySelectorAll("input"); i[0].value = lead; i[1].value = "100"; upd(); }
   });
 })();
+
+
+// Query builder: dynamic condition rows.
+(function () {
+  var form = document.getElementById("qform");
+  if (!form) return;
+  var meta = JSON.parse(form.getAttribute("data-meta")), rows = document.getElementById("q-rows");
+  var kindOf = {}; meta.fields.forEach(function (f) { kindOf[f.k] = f.t; });
+  function el(tag, attrs) { var e = document.createElement(tag); Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); }); return e; }
+  function opts(sel, list, cur) { sel.textContent = ""; list.forEach(function (o) { var op = el("option", { value: o[0] }); op.textContent = o[1]; if (o[0] === cur) op.selected = true; sel.appendChild(op); }); }
+  function build(init) {
+    init = init || {};
+    var r = el("div", { "class": "q-row" });
+    var f = el("select", { name: "f", "aria-label": "Field" }), o = el("select", { name: "o", "aria-label": "Condition" });
+    var a = el("input", { name: "a", type: "text", "aria-label": "Value", autocomplete: "off" }), b = el("input", { name: "b", type: "text", "aria-label": "Second value", autocomplete: "off" });
+    var x = el("button", { type: "button", "class": "ib q-x", title: "Remove condition", "aria-label": "Remove condition" }); x.textContent = "\u00d7";
+    meta.fields.forEach(function (fd) { var op = el("option", { value: fd.k }); op.textContent = fd.l; f.appendChild(op); });
+    f.value = init.f || meta.fields[0].k;
+    function sync(keepOp) {
+      var kind = kindOf[f.value], cur = keepOp ? o.value : (init.o || ""); opts(o, meta.ops[kind], cur);
+      var op = o.value, days = op === "next_days" || op === "last_days", none = op === "empty" || op === "notempty";
+      a.type = days || kind === "num" ? "number" : (kind === "date" ? "date" : "text");
+      if (kind === "num") a.step = "any";
+      a.placeholder = days ? "number of days" : (kind === "text" || kind === "choice" ? "value" : "");
+      a.style.display = none ? "none" : ""; b.type = kind === "date" ? "date" : "number"; if (kind === "num") b.step = "any";
+      b.style.display = op === "between" ? "" : "none";
+      if (kind === "choice" && !none) a.setAttribute("list", "dl-" + f.value); else a.removeAttribute("list");
+    }
+    f.addEventListener("change", function () { a.value = ""; b.value = ""; init.o = ""; sync(false); });
+    o.addEventListener("change", function () { sync(true); });
+    x.addEventListener("click", function () { r.remove(); });
+    sync(false); if (init.o) { o.value = init.o; sync(true); }
+    a.value = init.a || ""; b.value = init.b || "";
+    [f, o, a, b, x].forEach(function (e) { r.appendChild(e); });
+    rows.appendChild(r);
+  }
+  Array.prototype.slice.call(rows.querySelectorAll(".q-row")).forEach(function (d) {
+    var init = { f: d.dataset.f, o: d.dataset.o, a: d.dataset.a, b: d.dataset.b }; d.remove(); build(init);
+  });
+  document.getElementById("q-add").addEventListener("click", function () { build({}); });
+  if (!rows.children.length && !location.search) build({});
+})();

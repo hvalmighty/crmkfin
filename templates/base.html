@@ -31,6 +31,7 @@
     <symbol id="i-percent" viewBox="0 0 24 24"><line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></symbol>
     <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></symbol>
     <symbol id="i-award" viewBox="0 0 24 24"><circle cx="12" cy="8" r="7"/><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></symbol>
     <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
@@ -58,6 +59,7 @@
       <a href="{{ url_for('records', type='client') }}" class="{{ 'on' if rec_ep and request.values.get('type') == 'client' }}" title="Clients"><svg class="i"><use href="#i-check"/></svg><span class="lbl">Clients</span></a>
       <div class="nav-h">Data</div>
       <a href="{{ url_for('reports') }}" class="{{ 'on' if ep == 'reports' }}" title="Reports"><svg class="i"><use href="#i-file"/></svg><span class="lbl">Reports</span></a>
+      <a href="{{ url_for('query_page') }}" class="{{ 'on' if ep == 'query_page' }}" title="Query"><svg class="i"><use href="#i-filter"/></svg><span class="lbl">Query</span></a>
       {% if g.user.role == 'admin' %}<a href="{{ url_for('commission') }}" class="{{ 'on' if ep in ('commission','billing_new','billing_edit') }}" title="Commission"><svg class="i"><use href="#i-percent"/></svg><span class="lbl">Commission</span></a>{% endif %}
       <a href="{{ url_for('data_page') }}" class="{{ 'on' if ep == 'data_page' }}" title="Import / Export"><svg class="i"><use href="#i-cloud"/></svg><span class="lbl">Import / Export</span></a>
       {% if g.user.role == 'admin' %}

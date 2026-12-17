@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Query{% endblock %}
+{% block content %}
+<div class="bar"><div class="grow"><h1>Query</h1>
+  <p class="sub" style="margin:0">Ask anything of your prospects and clients: filter, group, then export to Excel.</p></div></div>
+
+<div class="presets"><span class="muted">Try:</span>
+  {% for label, url in presets %}<a class="chip-link" href="{{ url }}">{{ label }}</a>{% endfor %}</div>
+
+{% for e in st.errors %}<div class="flash error">{{ e }}</div>{% endfor %}
+
+<form method="get" action="{{ url_for('query_page') }}" id="qform" class="card" data-meta='{{ meta | tojson }}'>
+  <input type="hidden" name="run" value="1">
+  <div class="q-top">
+    <div><label for="q-type">Look at</label>
+      <select id="q-type" name="type"><option value="">Prospects and clients</option><option value="prospect" {{ 'selected' if st.type == 'prospect' }}>Prospects only</option><option value="client" {{ 'selected' if st.type == 'client' }}>Clients only</option></select></div>
+    <div><label for="q-mode">Match</label>
+      <select id="q-mode" name="mode"><option value="all" {{ 'selected' if st.mode == 'all' }}>all of the conditions</option><option value="any" {{ 'selected' if st.mode == 'any' }}>any of the conditions</option></select></div>
+  </div>
+
+  <label style="margin-top:14px">Conditions</label>
+  <div id="q-rows" class="q-rows">
+    {% for fl in st.filters %}
+    <div class="q-row" data-f="{{ fl.f }}" data-o="{{ fl.o }}" data-a="{{ fl.a }}" data-b="{{ fl.b }}"></div>
+    {% endfor %}
+  </div>
+  <button type="button" class="alt sm" id="q-add">+ Add condition</button>
+
+  <div class="q-top" style="margin-top:16px">
+    <div><label for="q-g1">Group by (optional - gives totals)</label>
+      <select id="q-g1" name="group1"><option value="">– no grouping: list the records –</option>{% for k, l in groups %}<option value="{{ k }}" {{ 'selected' if st.group1 == k }}>{{ l }}</option>{% endfor %}</select></div>
+    <div><label for="q-g2">then by</label>
+      <select id="q-g2" name="group2"><option value="">–</option>{% for k, l in groups %}<option value="{{ k }}" {{ 'selected' if st.group2 == k }}>{{ l }}</option>{% endfor %}</select></div>
+    <div><label for="q-gs">Order groups by</label>
+      <select id="q-gs" name="gsort"><option value="label" {{ 'selected' if st.gsort == 'label' }}>name</option><option value="records" {{ 'selected' if st.gsort == 'records' }}>number of records</option><option value="value" {{ 'selected' if st.gsort == 'value' }}>value (INR)</option></select></div>
+  </div>
+
+  <details class="q-cols" {{ 'open' if not st.group1 and request.args.getlist('c') }}>
+    <summary>Columns and sorting (when not grouping)</summary>
+    <div class="q-colgrid">
+      {% for k, l, t in fields %}<label class="check"><input type="checkbox" name="c" value="{{ k }}" {{ 'checked' if k in st.cols }}> {{ l }}</label>{% endfor %}
+    </div>
+    <div class="q-top" style="margin-top:10px">
+      <div><label for="q-sort">Sort by</label><select id="q-sort" name="sort">{% for k, l, t in fields %}<option value="{{ k }}" {{ 'selected' if st.sort == k }}>{{ l }}</option>{% endfor %}</select></div>
+      <div><label for="q-dir">Direction</label><select id="q-dir" name="dir"><option value="asc" {{ 'selected' if st.dir == 'asc' }}>A → Z / low → high</option><option value="desc" {{ 'selected' if st.dir == 'desc' }}>Z → A / high → low</option></select></div>
+    </div>
+  </details>
+
+  <div class="bar" style="margin:16px 0 0">
+    <button type="submit">Run query</button>
+    <button type="submit" class="alt" formaction="{{ url_for('query_export') }}">Export to Excel</button>
+    <a href="{{ url_for('query_page') }}">Clear</a>
+  </div>
+
+  {% for k, vals in choices.items() %}<datalist id="dl-{{ k }}">{% for v in vals %}<option value="{{ v }}">{% endfor %}</datalist>{% endfor %}
+</form>
+
+{% if res %}
+<div class="card flush">
+  <div class="card-h" style="padding:14px 16px 0">
+    <h2>{{ res.matched | string }} record(s) matched{% if res.grouped %} · {{ res.rows | length }} group(s){% endif %}</h2>
+    <p class="muted" style="margin:2px 0 0">{{ desc }}</p>
+  </div>
+  <div class="scroll"><table>
+    <tr>{% for h, k in zip(res.headers, res.kinds) %}<th class="{{ 'r' if k in ('inr','usd','int','num1','pct') }}">{{ h }}</th>{% endfor %}</tr>
+    {% for row in res.shown %}
+    <tr>{% for v, k in zip(row, res.kinds) %}<td class="{{ 'r' if k in ('inr','usd','int','num1','pct') }}">{{ qfmt(v, k) }}</td>{% endfor %}</tr>
+    {% else %}<tr><td colspan="{{ res.headers | length or 1 }}" class="empty">Nothing matches these conditions.</td></tr>{% endfor %}
+    {% if res.totals and res.rows %}
+    <tr class="total">{% for v, k in zip(res.totals, res.kinds) %}<td class="{{ 'r' if k in ('inr','usd','int','num1','pct') }}"><strong>{{ qfmt(v, k) if v != 'Total' else 'Total' }}</strong></td>{% endfor %}</tr>
+    {% endif %}
+  </table></div>
+  {% if res.more %}<p class="muted" style="padding:10px 16px">Showing the first {{ res.shown | length }} of {{ res.rows | length }} rows - <strong>Export to Excel</strong> for all of them.</p>{% endif %}
+</div>
+{% endif %}
+{% endblock %}
