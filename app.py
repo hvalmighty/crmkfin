@@ -1514,11 +1514,44 @@ app.config.update(
 _inited = False
 
 
+def apply_admin_reset():
+    """Locked out? Set CRM_ADMIN_RESET_PASSWORD (and optionally CRM_ADMIN_USER) in the environment and redeploy: the admin's
+    password is set to that value ONCE (it is remembered by a fingerprint, so later restarts do not overwrite a password the admin
+    has since changed), the account is unlocked and a password change is forced at the next sign-in. Remove the variable afterwards."""
+    pw = os.environ.get("CRM_ADMIN_RESET_PASSWORD")
+    if not pw:
+        return
+    username = os.environ.get("CRM_ADMIN_USER", "admin")
+    import hashlib
+    fp = hashlib.sha256(f"{username.lower()}\0{pw}".encode()).hexdigest()
+    conn = connect()
+    try:
+        r = conn.execute("SELECT value FROM settings WHERE key='_admin_reset'").fetchone()
+        if r and r["value"] == fp:
+            return
+        problem = password_problem(pw, username)
+        if problem:
+            log.warning("CRM_ADMIN_RESET_PASSWORD ignored: %s", problem)
+            return
+        cur = conn.execute("UPDATE users SET password_hash=?, must_change=1, active=1, failed_attempts=0, locked_until=NULL, "
+                           "pw_version=pw_version+1 WHERE lower(username)=lower(?)", (generate_password_hash(pw), username))
+        if cur.rowcount:
+            set_setting(conn, "_admin_reset", fp)
+            audit(conn, username, "admin_password_reset", "via CRM_ADMIN_RESET_PASSWORD")
+            log.warning("Password for '%s' was reset from CRM_ADMIN_RESET_PASSWORD - remove the variable now.", username)
+        else:
+            log.warning("CRM_ADMIN_RESET_PASSWORD: no user named '%s'", username)
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def ensure_init():
     """Create tables / first admin once per process (lazily on Vercel, at startup elsewhere)."""
     global _inited
     if not _inited:
         init_db()
+        apply_admin_reset()
         _inited = True
 
 

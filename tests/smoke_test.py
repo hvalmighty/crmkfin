@@ -870,5 +870,24 @@ check("commission page shows quarter tags", b"Collected in" in pg and b"Quarter-
 wsq = load_workbook(io.BytesIO(c.get("/commission/export.xlsx").data))["Commission"]
 check("export has quarter columns", [x.value for x in wsq[1]][-2:] == ["Billed quarter", "Collected quarter"] and any(str(x.value).startswith("Q1-FY27") for x in wsq["T"]))
 
+# 29. emergency admin reset via environment variable (applied once)
+_ou = crm.connect().execute("SELECT username FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()[0]
+os.environ["CRM_ADMIN_USER"] = _ou
+def _pwhash(): return crm.connect().execute("SELECT password_hash FROM users WHERE lower(username)=lower(?)", (_ou,)).fetchone()[0]
+_h0 = _pwhash()
+os.environ["CRM_ADMIN_RESET_PASSWORD"] = "short"; crm.apply_admin_reset()
+check("weak reset password ignored", _pwhash() == _h0)
+os.environ["CRM_ADMIN_RESET_PASSWORD"] = "Reset@Test123"; crm.apply_admin_reset()
+_h1 = _pwhash()
+check("reset sets the password and forces change", _h1 != _h0 and crm.check_password_hash(_h1, "Reset@Test123")
+      and crm.connect().execute("SELECT must_change FROM users WHERE lower(username)=lower(?)", (_ou,)).fetchone()[0] == 1)
+_cx = crm.connect(); _cx.execute("UPDATE users SET password_hash=? WHERE lower(username)=lower(?)", (crm.generate_password_hash("Changed@Later1"), _ou)); _cx.commit()
+crm.apply_admin_reset()
+check("reset is applied only once (a later password change survives restarts)", crm.check_password_hash(_pwhash(), "Changed@Later1"))
+os.environ["CRM_ADMIN_RESET_PASSWORD"] = "Another@Reset22"; crm.apply_admin_reset()
+check("a new value applies again", crm.check_password_hash(_pwhash(), "Another@Reset22"))
+check("reset audited", crm.connect().execute("SELECT COUNT(*) FROM audit_log WHERE action='admin_password_reset'").fetchone()[0] == 2)
+del os.environ["CRM_ADMIN_RESET_PASSWORD"]; os.environ.pop("CRM_ADMIN_USER", None)
+
 print("backend:", "PostgreSQL" if crm.USE_PG else "SQLite")
 print("\nFAILED:" if fails else "\nALL PASSED", fails)

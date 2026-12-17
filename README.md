@@ -113,6 +113,9 @@ The bell in the top bar shows how many open prospects are **overdue** (expected 
 ## Global search
 The thin search box in the top bar suggests as you type (2+ characters): prospects/clients (company, contact, e-mail, owner, presales, region, product, phone), sales reps and products. Use the arrow keys and Enter, or press `/` anywhere to jump to it. Pressing Enter on plain text opens a results page covering both prospects and clients.
 
+## Locked out of the admin account (Vercel)
+In Vercel → Settings → Environment Variables add `CRM_ADMIN_RESET_PASSWORD` (at least 10 characters, letters and numbers; plus `CRM_ADMIN_USER` if the admin's login ID is not `admin`), then **Redeploy**. The next request sets the admin password to that value, unlocks the account and forces a new password at sign-in. It is applied only once per value, so a password you change afterwards is never overwritten on later restarts. **Delete the variable afterwards.**
+
 ## Sales targets vs achievement
 Admin → **Sales targets** is the master: one row per sales rep, with a target per quarter in INR and/or USD for a financial year.
 You can also *copy last year's targets* or upload an Excel (download the template; quarter `Q1`-`Q4`, or `Year` to spread evenly).
