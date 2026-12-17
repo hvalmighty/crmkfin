@@ -405,3 +405,12 @@ table.tgt td, table.tgt th { padding: 10px 12px; }
 @media (max-width: 760px) { .kpis { grid-template-columns: repeat(2, 1fr); gap: 10px; } .kpi { padding: 10px 12px; } .kpi .n { font-size: 18px; } .kpi .ico { width: 20px; height: 20px; margin: 0; } }
 @media (min-width: 761px) { .kpis { grid-template-columns: repeat(3, 1fr); } }
 .kpi .l { white-space: normal; }
+
+/* ---- dashboard tiles: compact single row, small type ---- */
+@media (min-width: 761px) { .kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; } }
+.kpi { padding: 8px 10px; border-radius: 10px; column-gap: 6px; row-gap: 0; }
+.kpi .ico { width: 18px; height: 18px; border-radius: 6px; } .kpi .ico .i { width: 11px; height: 11px; }
+.kpi .l { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: 0; }
+.kpi .n { font-size: 17px; margin-top: 1px; letter-spacing: -.01em; }
+.kpi .s { font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi.hero { box-shadow: 0 3px 10px rgba(208,32,47,.2); } .kpi.hero::after { display: none; }
